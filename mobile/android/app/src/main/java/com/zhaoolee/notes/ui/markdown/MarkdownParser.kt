@@ -23,6 +23,8 @@ private val RE_SCRIPT = Regex("^<(script|style|pre)(\\s|>|$)", RegexOption.IGNOR
 private val RE_HTML_TAGNAME = Regex("^</?([A-Za-z][A-Za-z0-9]*)")
 private val RE_FOOTNOTE_REF_SCAN = Regex("\\[\\^([^]]+)\\]")
 private val RE_WHITESPACE = Regex("\\s+")
+private val RE_BBCODE_OPEN = Regex("^\\[code(?:=([^]]+))?]$", RegexOption.IGNORE_CASE)
+private val RE_BBCODE_NUM = Regex("^\\s*\\d+(?:\\s|$)")
 
 private class NL(val num: Int, val text: String) {
     fun strip(n: Int) = NL(num, text.drop(n))
@@ -86,6 +88,19 @@ private fun isFenceStart(line: NL): Boolean {
     if (line.indent >= 4) return false
     val t = line.text.trimStart()
     return t.startsWith("```") || t.startsWith("~~~")
+}
+
+private fun isBbCodeStart(line: NL): Boolean =
+    line.indent < 4 && RE_BBCODE_OPEN.matches(line.text.trim())
+
+// 博客园导出的代码常带语法高亮器生成的行号（"   12 代码"），几乎每行都匹配时剥掉
+private fun stripBbCodeLineNumbers(body: List<String>): String {
+    val numbered = body.map { line ->
+        RE_BBCODE_NUM.find(line)?.let { line.substring(it.value.length) }
+    }
+    val hits = numbered.count { it != null }
+    if (hits < 2 || hits * 10 < body.size * 8) return body.joinToString("\n")
+    return numbered.mapIndexed { index, stripped -> stripped ?: body[index] }.joinToString("\n")
 }
 
 private fun isMathFence(text: String): Boolean {
@@ -212,6 +227,7 @@ private fun unescapePipe(s: String): String = s.replace("\\|", "|")
 private fun startsBlockish(line: NL): Boolean {
     val t = line.text.trimStart()
     return isFenceStart(line) ||
+        isBbCodeStart(line) ||
         atxHeading(line) != null ||
         isThematicBreak(line) ||
         isMathFence(line.text) ||
@@ -282,6 +298,30 @@ private fun parseBlocks(lines: List<NL>, defs: Defs): List<RawBlock> {
                 i++
             }
             out.add(RawBlock.Code(language, body.joinToString("\n"), indented = false))
+            continue
+        }
+
+        // BBCode 代码块 [code]…[/code]（为知笔记从博客园/CSDN 抓取的页面方言）
+        if (isBbCodeStart(line)) {
+            val open = RE_BBCODE_OPEN.find(line.text.trim())!!
+            val language = open.groupValues[1].takeIf { it.isNotBlank() }
+            val body = mutableListOf<String>()
+            i++
+            while (i < n) {
+                if (lines[i].text.trim().equals("[/code]", ignoreCase = true)) {
+                    i++
+                    break
+                }
+                body.add(lines[i].text.trimEnd())
+                i++
+            }
+            // 博客园的"复制代码"按钮文字常紧跟在 [/code] 之后，一并丢弃
+            var probe = i
+            while (probe < n && lines[probe].isBlank) probe++
+            if (probe < n && lines[probe].text.trim() == "复制代码") {
+                i = probe + 1
+            }
+            out.add(RawBlock.Code(language, stripBbCodeLineNumbers(body), indented = false))
             continue
         }
 

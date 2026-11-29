@@ -1,10 +1,13 @@
 package com.zhaoolee.notes.sync
 
+import com.zhaoolee.notes.library.LibraryRootLock
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Locale
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
 
 data class LocalFileInfo(
     val size: Long,
@@ -38,20 +41,29 @@ class JavaSyncFileSystem(
     private val root: File,
     private val recoveryRoot: File
 ) : SyncFileSystem {
+    // 同步只在读写本机文件库的瞬间拿 root 锁，网络传输和节流等待都在锁外进行，
+    // 避免长时间的首次同步把打开笔记、保存草稿这些界面操作卡死。
+    private val rootMutex = LibraryRootLock.mutexFor(root)
+
     init {
         require(root.isDirectory || root.mkdirs()) { "同步的本地文件夹不存在：${root.path}" }
     }
 
+    private inline fun <T> locked(crossinline block: () -> T): T =
+        runBlocking { rootMutex.withLock { block() } }
+
     override fun scan(): LocalScan {
-        val result = LocalScan()
-        walk("", result)
-        val seen = linkedSetOf<String>()
-        for (rel in result.files.keys + result.dirs) {
-            if (!seen.add(SyncPaths.pathKey(rel))) {
-                throw SyncException("本机有仅大小写不同的同名条目，暂停同步：$rel")
+        return locked {
+            val result = LocalScan()
+            walk("", result)
+            val seen = linkedSetOf<String>()
+            for (rel in result.files.keys + result.dirs) {
+                if (!seen.add(SyncPaths.pathKey(rel))) {
+                    throw SyncException("本机有仅大小写不同的同名条目，暂停同步：$rel")
+                }
             }
+            result
         }
-        return result
     }
 
     private fun walk(relDir: String, result: LocalScan) {
@@ -105,7 +117,7 @@ class JavaSyncFileSystem(
     }
 
     override fun writeAtomic(rel: String, bytes: ByteArray) {
-        atomicWrite(localFile(rel), bytes)
+        locked { atomicWrite(localFile(rel), bytes) }
     }
 
     override fun exists(rel: String): Boolean = localFile(rel).exists()
@@ -115,46 +127,54 @@ class JavaSyncFileSystem(
     override fun ensureDirectory(rel: String) {
         if (rel.isEmpty()) return
         SyncPaths.requireRelative(rel)
-        val dir = localFile(rel)
-        if (!dir.isDirectory && !dir.mkdirs()) throw SyncException("无法创建文件夹：$rel")
-    }
-
-    override fun moveFile(from: String, to: String) {
-        val source = localFile(from)
-        val target = localFile(to)
-        target.parentFile?.mkdirs()
-        if (target.exists()) throw SyncException("目标位置已有文件：$to")
-        try {
-            Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
-        } catch (_: Exception) {
-            Files.move(source.toPath(), target.toPath())
+        locked {
+            val dir = localFile(rel)
+            if (!dir.isDirectory && !dir.mkdirs()) throw SyncException("无法创建文件夹：$rel")
         }
     }
 
-    override fun removeFile(rel: String) {
-        val file = localFile(rel)
-        if (file.isFile && !file.delete()) throw SyncException("无法删除文件：$rel")
-    }
-
-    override fun removeEmptyDirectory(rel: String) {
-        if (rel.isEmpty()) return
-        localFile(rel).delete()
-    }
-
-    override fun quarantine(rel: String): Boolean {
-        val source = localFile(rel)
-        if (!source.isFile) return false
-        val target = uniqueRecoveryFile(rel)
-        target.parentFile?.mkdirs()
-        return try {
+    override fun moveFile(from: String, to: String) {
+        locked {
+            val source = localFile(from)
+            val target = localFile(to)
+            target.parentFile?.mkdirs()
+            if (target.exists()) throw SyncException("目标位置已有文件：$to")
             try {
                 Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
             } catch (_: Exception) {
                 Files.move(source.toPath(), target.toPath())
             }
-            true
-        } catch (e: Exception) {
-            throw SyncException("无法把 $rel 移到恢复区：${e.message ?: e.javaClass.simpleName}", e)
+        }
+    }
+
+    override fun removeFile(rel: String) {
+        locked {
+            val file = localFile(rel)
+            if (file.isFile && !file.delete()) throw SyncException("无法删除文件：$rel")
+        }
+    }
+
+    override fun removeEmptyDirectory(rel: String) {
+        if (rel.isEmpty()) return
+        locked { localFile(rel).delete() }
+    }
+
+    override fun quarantine(rel: String): Boolean {
+        return locked {
+            val source = localFile(rel)
+            if (!source.isFile) return@locked false
+            val target = uniqueRecoveryFile(rel)
+            target.parentFile?.mkdirs()
+            try {
+                try {
+                    Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                } catch (_: Exception) {
+                    Files.move(source.toPath(), target.toPath())
+                }
+                true
+            } catch (e: Exception) {
+                throw SyncException("无法把 $rel 移到恢复区：${e.message ?: e.javaClass.simpleName}", e)
+            }
         }
     }
 

@@ -89,6 +89,17 @@ class NutstoreWebDavClientTest {
     }
 
     @Test
+    fun put_reuses_response_etag_without_an_extra_stat_request() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(201).addHeader("ETag", "\"abc123\""))
+        val api = client()
+
+        val entry = api.put("a.md", byteArrayOf(1), null)
+
+        assertEquals("\"abc123\"", entry.etag)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun scan_treats_a_one_level_infinity_reply_as_incomplete() = runBlocking {
         val top = multistatus("""
             <d:response><d:href>/dav/Quiet.md/</d:href><d:propstat><d:prop>

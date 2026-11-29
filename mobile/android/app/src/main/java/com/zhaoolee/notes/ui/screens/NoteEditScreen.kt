@@ -9,7 +9,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,21 +23,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,12 +66,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zhaoolee.notes.ui.markdown.MarkdownPreview
@@ -94,7 +98,8 @@ fun NoteEditScreen(
     var showReload by rememberSaveable { mutableStateOf(false) }
     var showMove by rememberSaveable { mutableStateOf(false) }
     var moveFolder by rememberSaveable { mutableStateOf("") }
-    var preview by rememberSaveable { mutableStateOf(false) }
+    var preview by rememberSaveable { mutableStateOf(true) }
+    var menuOpen by remember { mutableStateOf(false) }
 
     val editor = state
     if (editor == null || (editor.loading && editor.note == null)) {
@@ -105,7 +110,7 @@ fun NoteEditScreen(
     }
 
     LaunchedEffect(editor.relativePath) {
-        preview = false
+        preview = true
     }
 
     fun leaveEditor() {
@@ -128,18 +133,39 @@ fun NoteEditScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text(
-                            when {
-                                editor.readOnly -> "只读文档"
-                                preview -> "便签预览"
-                                else -> "编辑便签"
-                            },
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onBackground
+                        BasicTextField(
+                            value = editor.title,
+                            onValueChange = viewModel::updateTitle,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged {
+                                    if (!it.isFocused) viewModel.normalizeTitleOnBlur()
+                                },
+                            readOnly = editor.readOnly || preview,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            decorationBox = { innerTextField ->
+                                Box {
+                                    if (editor.title.isEmpty()) {
+                                        Text(
+                                            "标题",
+                                            style = MaterialTheme.typography.titleLarge.copy(
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            }
                         )
                         editor.note?.let {
                             Text(
-                                dateFormat.format(Date(it.modifiedAt)),
+                                dateFormat.format(Date(it.modifiedAt)) + if (editor.readOnly) " · 只读" else "",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -156,47 +182,109 @@ fun NoteEditScreen(
                     }
                 },
                 actions = {
-                    editor.note?.let { note ->
-                        IconButton(onClick = { viewModel.togglePinned(note) }) {
-                            Icon(
-                                Icons.Default.PushPin,
-                                "置顶",
-                                tint = if (note.pinned) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-                        IconButton(onClick = { viewModel.toggleFavorite(note) }) {
-                            Icon(
-                                if (note.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                "收藏",
-                                tint = if (note.favorite) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-                    }
-                    IconButton(onClick = {
-                        shareNote(context, editor.title, editor.body)
-                    }) {
+                    IconButton(onClick = { menuOpen = true }) {
                         Icon(
-                            Icons.Default.Share,
-                            "分享",
+                            Icons.Default.MoreVert,
+                            "更多操作",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    IconButton(
-                        onClick = { showDelete = true },
-                        enabled = editor.note?.editable == true
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false }
                     ) {
-                        Icon(
-                            Icons.Default.Delete,
-                            "删除",
-                            tint = MaterialTheme.colorScheme.error
+                        editor.note?.let { note ->
+                            DropdownMenuItem(
+                                text = { Text(if (note.pinned) "取消置顶" else "置顶") },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.PushPin,
+                                        null,
+                                        tint = if (note.pinned) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    viewModel.togglePinned(note)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (note.favorite) "取消收藏" else "收藏") },
+                                leadingIcon = {
+                                    Icon(
+                                        if (note.favorite) {
+                                            Icons.Filled.Favorite
+                                        } else {
+                                            Icons.Outlined.FavoriteBorder
+                                        },
+                                        null,
+                                        tint = if (note.favorite) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    viewModel.toggleFavorite(note)
+                                }
+                            )
+                        }
+                        if (editor.note?.editable == true) {
+                            DropdownMenuItem(
+                                text = { Text(if (preview) "编辑" else "预览") },
+                                leadingIcon = {
+                                    Icon(
+                                        if (preview) Icons.Default.Edit else Icons.Default.Visibility,
+                                        null
+                                    )
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    focusManager.clearFocus()
+                                    preview = !preview
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("移动到文件夹") },
+                                leadingIcon = { Icon(Icons.Default.DriveFileMove, null) },
+                                enabled = !editor.readOnly && !editor.moving,
+                                onClick = {
+                                    menuOpen = false
+                                    moveFolder = editor.note?.folder.orEmpty()
+                                    viewModel.clearMoveError()
+                                    showMove = true
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("分享") },
+                            leadingIcon = { Icon(Icons.Default.Share, null) },
+                            onClick = {
+                                menuOpen = false
+                                shareNote(context, editor.title, editor.body)
+                            }
+                        )
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("删除", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            enabled = editor.note?.editable == true,
+                            onClick = {
+                                menuOpen = false
+                                showDelete = true
+                            }
                         )
                     }
                 },
@@ -238,84 +326,6 @@ fun NoteEditScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(8.dp))
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Default.Folder,
-                    null,
-                    Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    "文件夹 · ${editor.note?.folder.orEmpty().ifEmpty { "根目录" }}",
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                TextButton(
-                    onClick = {
-                        moveFolder = editor.note?.folder.orEmpty()
-                        viewModel.clearMoveError()
-                        showMove = true
-                    },
-                    enabled = !editor.readOnly && !editor.moving,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                ) {
-                    Text("移动")
-                }
-            }
-            OutlinedTextField(
-                value = editor.title,
-                onValueChange = viewModel::updateTitle,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onFocusChanged {
-                        if (!it.isFocused) viewModel.normalizeTitleOnBlur()
-                    },
-                readOnly = editor.readOnly || preview,
-                singleLine = true,
-                placeholder = { Text("标题") },
-                textStyle = MaterialTheme.typography.headlineMedium.copy(
-                    color = MaterialTheme.colorScheme.onSurface
-                ),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color.Transparent,
-                    unfocusedBorderColor = Color.Transparent,
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    cursorColor = MaterialTheme.colorScheme.primary
-                )
-            )
-            if (editor.note?.editable == true) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "正文",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    TextButton(
-                        onClick = { preview = !preview },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                    ) {
-                        Icon(
-                            if (preview) Icons.Default.Edit else Icons.Default.Visibility,
-                            null,
-                            Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (preview) "编辑" else "预览")
-                    }
-                }
             }
             if (preview && editor.note?.editable == true) {
                 SelectionContainer {

@@ -283,7 +283,13 @@ class NutstoreViewModel(application: Application) : AndroidViewModel(application
         } catch (e: Exception) {
             val paused = e is SyncPausedException ||
                 (e is WebDavException && e.kind == WebDavErrorKind.RATE_LIMITED)
-            if (paused) runCatching { NutstoreSyncScheduler.schedule(getApplication()) }
+            if (paused) runCatching {
+                NutstoreSyncScheduler.schedule(getApplication())
+                NutstoreSyncScheduler.scheduleRetry(
+                    getApplication(),
+                    controller.rateLimitCooldownMillis()
+                )
+            }
             val connection = runCatching { controller.currentConnection() }.getOrNull()
             val saved = savedPassword()
             _state.update {

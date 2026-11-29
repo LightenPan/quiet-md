@@ -20,11 +20,19 @@ class NoteLibrary(
     val metadataFile: File,
     private val clock: Clock = Clock.systemUTC()
 ) {
+    private class CachedContent(
+        val modifiedAt: Long,
+        val length: Long,
+        val body: String,
+        val contentHash: String
+    )
+
     private val rootLock: Mutex by lazy { LibraryRootLock.mutexFor(root) }
     private val metadata = LibraryMetadata(metadataFile, clock)
     private val collator = Collator.getInstance(Locale.SIMPLIFIED_CHINESE).apply {
         strength = Collator.PRIMARY
     }
+    private val contentCache = HashMap<String, CachedContent>()
 
     init {
         root.mkdirs()
@@ -51,6 +59,7 @@ class NoteLibrary(
                         warnings.add(LibraryWarning(relative, e.message ?: e.javaClass.simpleName))
                     }
                 }
+                contentCache.keys.retainAll(present)
                 metadata.prune(present)
                 metadata.saveIfDirty()
                 val needle = query.trim()
@@ -93,6 +102,7 @@ class NoteLibrary(
             val relative = uniqueRelative(cleanFolder, cleanTitle, "md", ignore = null)
             val file = checkedFile(relative)
             file.parentFile?.mkdirs()
+            contentCache.remove(relative)
             AtomicFiles.writeText(file, body)
             val entry = metadata.entry(relative, createdAt.coerceAtLeast(0))
             entry.createdAt = createdAt.coerceAtLeast(0)
@@ -120,12 +130,14 @@ class NoteLibrary(
                 val cleanFolder = PathRules.normalizeFolderInput(note.folder)
                 val targetRelative = uniqueRelative(cleanFolder, cleanTitle, "md", ignore = oldFile)
                 val target = checkedFile(targetRelative)
+                contentCache.remove(targetRelative)
                 AtomicFiles.writeText(target, note.body)
                 if (targetRelative != oldRelative && oldFile.exists() &&
                     !Files.isSameFile(target.toPath(), oldFile.toPath())
                 ) {
                     oldFile.delete()
                 }
+                if (targetRelative != oldRelative) contentCache.remove(oldRelative)
                 if (targetRelative != oldRelative) metadata.rename(oldRelative, targetRelative)
                 metadata.entry(targetRelative, note.createdAt)
                 metadata.saveIfDirty()
@@ -151,7 +163,9 @@ class NoteLibrary(
                 )
                 val target = checkedFile(targetRelative)
                 target.parentFile?.mkdirs()
+                contentCache.remove(targetRelative)
                 AtomicFiles.move(oldFile, target)
+                contentCache.remove(oldRelative)
                 metadata.rename(oldRelative, targetRelative)
                 metadata.saveIfDirty()
                 readNote(target, targetRelative)
@@ -176,6 +190,7 @@ class NoteLibrary(
             }
             AtomicFiles.move(file, target)
             metadata.remove(relative)
+            contentCache.remove(relative)
             metadata.saveIfDirty()
         }
     }
@@ -211,25 +226,61 @@ class NoteLibrary(
             throw NoteTooLargeException(relative, file.length())
         }
         val editable = PathRules.isEditable(file.name)
-        val body = when (PathRules.extension(file.name)) {
-            "sqlite" -> ""
-            "md", "markdown", "mdown", "xml", "excalidraw" -> AtomicFiles.readText(file)
-            else -> throw IOException("不支持的文档类型：$relative")
+        val modifiedAt = file.lastModified()
+        val length = file.length()
+        val cached = contentCache[relative]
+        val content = if (cached != null && cached.modifiedAt == modifiedAt && cached.length == length) {
+            cached
+        } else {
+            loadContent(file, relative, editable, modifiedAt, length).also { fresh ->
+                if (file.lastModified() == modifiedAt && file.length() == length) {
+                    contentCache[relative] = fresh
+                }
+            }
         }
-        val hash = if (editable) AtomicFiles.sha256(body.toByteArray(Charsets.UTF_8)) else AtomicFiles.sha256(file)
-        val entry = metadata.entry(relative, file.lastModified())
+        val entry = metadata.entry(relative, modifiedAt)
         return LibraryNote(
             relativePath = relative,
             title = PathRules.titleOf(file.name),
-            body = body,
+            body = content.body,
             folder = PathRules.folderOf(relative),
-            modifiedAt = file.lastModified(),
+            modifiedAt = modifiedAt,
             createdAt = entry.createdAt,
             pinned = entry.pinned,
             favorite = entry.favorite,
             editable = editable,
-            contentHash = hash
+            contentHash = content.contentHash
         )
+    }
+
+    private fun loadContent(
+        file: File,
+        relative: String,
+        editable: Boolean,
+        modifiedAt: Long,
+        length: Long
+    ): CachedContent {
+        if (PathRules.extension(file.name) !in PathRules.listedExtensions) {
+            throw IOException("不支持的文档类型：$relative")
+        }
+        if (PathRules.extension(file.name) == "sqlite") {
+            return CachedContent(modifiedAt, length, "", "")
+        }
+        val bytes = AtomicFiles.readBytes(file)
+        val text = decodeUtf8(bytes, file)
+        val hash = if (editable) AtomicFiles.sha256(bytes) else ""
+        return CachedContent(modifiedAt, length, text, hash)
+    }
+
+    private fun decodeUtf8(bytes: ByteArray, file: File): String {
+        val decoder = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+        return try {
+            decoder.decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+        } catch (e: java.nio.charset.CharacterCodingException) {
+            throw IOException("文档不是有效的 UTF-8 文本：${file.name}", e)
+        }
     }
 
     private fun walkFiles(

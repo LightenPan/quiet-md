@@ -106,8 +106,8 @@ class NoteViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val note = library.create("无标题", _ui.value.selectedFolder.orEmpty())
                 _editor.value = note.editorState()
-                refreshLibrary()
                 onCreated(note.relativePath)
+                refreshLibrary()
             } catch (e: Exception) {
                 _ui.update { it.copy(error = readable(e)) }
             }
@@ -142,10 +142,11 @@ class NoteViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeEditor(onClosed: () -> Unit) {
         viewModelScope.launch {
+            val hadUnsavedChanges = _editor.value?.dirty == true
             if (!flushNow()) return@launch
-            refreshLibrary()
             _editor.value = null
             onClosed()
+            if (hadUnsavedChanges) refreshLibrary()
         }
     }
 

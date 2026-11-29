@@ -188,4 +188,36 @@ class NoteLibraryTest {
         } catch (_: IllegalArgumentException) {
         }
     }
+
+    @Test
+    fun externalEditsArePickedUpAcrossSnapshotsDespiteCaching() = runBlocking {
+        val library = library()
+        val note = library.create("Cached", "", "one")
+        assertEquals("one", library.list().single().body)
+
+        val file = File(library.root, note.relativePath)
+        file.writeText("two", Charsets.UTF_8)
+        file.setLastModified(file.lastModified() + 2_000)
+        assertEquals("two", library.list().single().body)
+
+        file.writeText("three", Charsets.UTF_8)
+        file.setLastModified(file.lastModified() + 2_000)
+        val latest = library.get(note.relativePath)!!
+        assertEquals("three", latest.body)
+        assertTrue(latest.contentHash.isNotEmpty())
+    }
+
+    @Test
+    fun readOnlyDocumentsSkipHashingAndRefreshPicksUpTheirNewText() = runBlocking {
+        val library = library()
+        val file = File(library.root, "Spec.xml")
+        file.writeText("<doc>one</doc>", Charsets.UTF_8)
+        val first = library.list().single()
+        assertFalse(first.editable)
+        assertEquals("", first.contentHash)
+
+        file.writeText("<doc>two</doc>", Charsets.UTF_8)
+        file.setLastModified(file.lastModified() + 2_000)
+        assertEquals("<doc>two</doc>", library.list().single().body)
+    }
 }

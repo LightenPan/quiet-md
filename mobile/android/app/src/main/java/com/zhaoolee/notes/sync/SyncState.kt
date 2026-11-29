@@ -74,7 +74,7 @@ class SyncStateStore(private val dir: File) {
 
 internal fun atomicWrite(target: File, bytes: ByteArray) {
     target.parentFile?.mkdirs()
-    val temp = File(target.parentFile ?: target.absoluteFile.parentFile, ".${target.name}.${UUID.randomUUID()}.tmp")
+    val temp = File(target.parentFile ?: target.absoluteFile.parentFile, ".atomic-${UUID.randomUUID()}.tmp")
     try {
         FileOutputStream(temp).use { out ->
             out.write(bytes)

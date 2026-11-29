@@ -138,8 +138,13 @@ class NutstoreWebDavClient(
                 expectedEtag == null -> builder.header("If-None-Match", "*")
                 expectedEtag.isNotEmpty() -> builder.header("If-Match", expectedEtag)
             }
-            send(builder, SyncLimits.TRANSFER_TIMEOUT_SECONDS)
-            stat(rel)
+            val response = send(builder, SyncLimits.TRANSFER_TIMEOUT_SECONDS)
+            val etag = response.headers["etag"]?.takeIf { it.isNotBlank() }
+            if (etag != null) {
+                RemoteEntry(rel = rel, isDir = false, etag = etag)
+            } else {
+                stat(rel)
+            }
         }
 
     override suspend fun createDir(rel: String) = withContext(Dispatchers.IO) {
@@ -255,7 +260,7 @@ class NutstoreWebDavClient(
         val budget = requestBudget ?: return
         synchronized(budgetLock) {
             if (requestCount >= budget) {
-                throw SyncPausedException("本轮已达到坚果云请求上限，进度已保存；请约 30 分钟后再继续")
+                throw SyncPausedException("本轮已达到坚果云请求上限，进度已保存；同步将在约 30 分钟后自动继续")
             }
             requestCount++
         }

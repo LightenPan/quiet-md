@@ -1,6 +1,5 @@
 package com.zhaoolee.notes.sync
 
-import com.zhaoolee.notes.library.LibraryRootLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -25,22 +24,19 @@ class NutstoreSyncEngine(
     private var stateDirty = false
     private var loadWarning: String? = null
 
-    // NoteLibrary takes only the root lock, so always take root before state.
     suspend fun sync(api: WebDavApi, policy: InitialPolicy = InitialPolicy.ASK): SyncOutcome =
-        LibraryRootLock.mutexFor(options.localRoot).withLock {
-            stateMutex.withLock {
-                val loaded = stateStore.load()
-                state = loaded.state
-                loadWarning = loaded.damagedPath?.let {
-                    "坚果云同步状态已损坏，旧文件保留在 ${it.path}"
-                }
-                withContext(Dispatchers.IO) {
-                    try {
-                        syncLocked(api, policy)
-                    } catch (e: Exception) {
-                        if (stateDirty) runCatching { stateStore.save(state) }
-                        throw e
-                    }
+        stateMutex.withLock {
+            val loaded = stateStore.load()
+            state = loaded.state
+            loadWarning = loaded.damagedPath?.let {
+                "坚果云同步状态已损坏，旧文件保留在 ${it.path}"
+            }
+            withContext(Dispatchers.IO) {
+                try {
+                    syncLocked(api, policy)
+                } catch (e: Exception) {
+                    if (stateDirty) runCatching { stateStore.save(state) }
+                    throw e
                 }
             }
         }

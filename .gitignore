@@ -25,3 +25,6 @@
 *.iml
 
 /mobile/android/app/release.keystore
+
+# Third-party reference checkouts, kept locally for comparison only.
+/third/

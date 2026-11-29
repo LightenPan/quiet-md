@@ -18,8 +18,11 @@ class NutstoreSyncController(
     private val stateDir = File(appContext.noBackupFilesDir, "nutstore")
     private val credentials = AndroidNutstoreCredentialVault(appContext)
     private val connections = ConnectionStore(File(stateDir, "connection.json"))
+    private val cooldown = RateLimitCooldown(File(stateDir, "rate-limit-until"))
 
     fun currentConnection(): WebDavConfig? = connections.load()
+
+    fun rateLimitCooldownMillis(): Long = cooldown.remainingMillis()
 
     fun hasPassword(): Boolean = currentConnection()?.let { hasPassword(it) } ?: false
 
@@ -60,6 +63,7 @@ class NutstoreSyncController(
         if (!libraryRoot.isDirectory && !libraryRoot.mkdirs()) {
             throw SyncException("无法创建本地文件库：${libraryRoot.path}")
         }
+        if (cooldown.isActive()) throw SyncPausedException(cooldown.describe())
         val stateStore = SyncStateStore(stateDir)
         val initial = !withContext(Dispatchers.IO) { stateStore.isScanComplete() }
         val api = NutstoreWebDavClient(
@@ -73,11 +77,26 @@ class NutstoreSyncController(
             stateStore = stateStore,
             onProgress = onProgress
         )
-        return engine.sync(api, policy)
+        return try {
+            engine.sync(api, policy).also { cooldown.clear() }
+        } catch (e: WebDavException) {
+            if (e.kind == WebDavErrorKind.RATE_LIMITED) {
+                val hint = e.retryAfterSeconds
+                cooldown.hold(
+                    if (hint != null) maxOf(hint, 60) * 1000 else RateLimitCooldown.DEFAULT_COOLDOWN_MILLIS
+                )
+                throw SyncPausedException(cooldown.describe())
+            }
+            throw e
+        } catch (e: SyncPausedException) {
+            cooldown.hold()
+            throw SyncPausedException(cooldown.describe())
+        }
     }
 
     fun disconnect() {
         connections.load()?.let(credentials::delete)
+        cooldown.clear()
         resetState()
     }
 

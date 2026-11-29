@@ -4,8 +4,10 @@ import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -23,8 +25,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -130,11 +133,13 @@ private sealed interface ImageLoadState {
     data object Loading : ImageLoadState
     data object Missing : ImageLoadState
     data object Remote : ImageLoadState
-    data class Loaded(val bitmap: ImageBitmap) : ImageLoadState
+    data class Loaded(val bitmap: ImageBitmap, val widthPx: Int, val heightPx: Int) : ImageLoadState
 }
 
-private val bitmapCache = object : LinkedHashMap<String, ImageBitmap>(16, 0.75f, true) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean = size > 24
+private data class CachedBitmap(val bitmap: ImageBitmap, val widthPx: Int, val heightPx: Int)
+
+private val bitmapCache = object : LinkedHashMap<String, CachedBitmap>(16, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedBitmap>?): Boolean = size > 24
 }
 
 // wiki 嵌入 `![[name.png|300]]` 的尺寸后缀：label 为纯数字时作为宽度 px。
@@ -162,13 +167,13 @@ fun MarkdownImage(
         if (isRemote || file == null) return@produceState
         val cached = synchronized(bitmapCache) { bitmapCache[file.absolutePath] }
         if (cached != null) {
-            value = ImageLoadState.Loaded(cached)
+            value = ImageLoadState.Loaded(cached.bitmap, cached.widthPx, cached.heightPx)
             return@produceState
         }
         val decoded = withContext(Dispatchers.IO) { decodeScaled(file) }
         if (decoded != null) {
             synchronized(bitmapCache) { bitmapCache[file.absolutePath] = decoded }
-            value = ImageLoadState.Loaded(decoded)
+            value = ImageLoadState.Loaded(decoded.bitmap, decoded.widthPx, decoded.heightPx)
         } else {
             value = ImageLoadState.Missing
         }
@@ -176,24 +181,8 @@ fun MarkdownImage(
 
     when (val current = state) {
         is ImageLoadState.Loaded -> {
-            val density = LocalDensity.current
             Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                val bitmap = current.bitmap
-                val sizedModifier = if (width != null || height != null) {
-                    val scale = density.density
-                    var mod: Modifier = Modifier
-                    if (width != null) mod = mod.width((width * scale).toInt().dp)
-                    if (height != null) mod = mod.height((height * scale).toInt().dp)
-                    mod
-                } else {
-                    Modifier.fillMaxWidth()
-                }
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = alt.ifBlank { null },
-                    modifier = sizedModifier.clip(RoundedCornerShape(6.dp)),
-                    contentScale = if (width != null || height != null) ContentScale.Fit else ContentScale.FillWidth
-                )
+                AdaptiveImage(current.bitmap, current.widthPx, current.heightPx, width, height, alt)
                 if (alt.isNotBlank()) {
                     Text(
                         alt,
@@ -220,6 +209,59 @@ fun MarkdownImage(
     }
 }
 
+// 自适应尺寸：无显式尺寸时按位图像素宽度显示，小图不放大、超过可用宽度的大图
+// 等比缩到屏宽；wiki `|300` 等显式宽度以 dp 解释，超出屏宽时等比收窄。
+@Composable
+private fun AdaptiveImage(
+    bitmap: ImageBitmap,
+    widthPx: Int,
+    heightPx: Int,
+    width: Int?,
+    height: Int?,
+    alt: String
+) {
+    BoxWithConstraints {
+        val maxWidthDp = maxWidth
+        val aspect = widthPx.toFloat() / heightPx.toFloat().coerceAtLeast(1f)
+        val naturalWidth = widthPx.dp
+        val naturalHeight = heightPx.dp
+        val targetWidth: Dp
+        val targetHeight: Dp
+        when {
+            width != null && height != null -> {
+                val scale = minOf(1f, maxWidthDp.value / width.toFloat().coerceAtLeast(1f))
+                targetWidth = (width * scale).dp
+                targetHeight = (height * scale).dp
+            }
+            width != null -> {
+                targetWidth = min(width.dp, maxWidthDp)
+                targetHeight = targetWidth / aspect
+            }
+            height != null -> {
+                targetHeight = height.dp
+                targetWidth = min((height * aspect).dp, maxWidthDp)
+            }
+            naturalWidth <= maxWidthDp -> {
+                targetWidth = naturalWidth
+                targetHeight = naturalHeight
+            }
+            else -> {
+                targetWidth = maxWidthDp
+                targetHeight = maxWidthDp / aspect
+            }
+        }
+        Image(
+            bitmap = bitmap,
+            contentDescription = alt.ifBlank { null },
+            modifier = Modifier
+                .width(targetWidth)
+                .height(targetHeight)
+                .clip(RoundedCornerShape(6.dp)),
+            contentScale = ContentScale.Fit
+        )
+    }
+}
+
 @Composable
 private fun MissingImageRow(src: String, alt: String, remote: Boolean, modifier: Modifier) {
     val label = alt.ifBlank { File(src.replace('\\', '/')).name.ifBlank { "图片" } }
@@ -240,7 +282,7 @@ private fun MissingImageRow(src: String, alt: String, remote: Boolean, modifier:
     }
 }
 
-private fun decodeScaled(file: File): ImageBitmap? {
+private fun decodeScaled(file: File): CachedBitmap? {
     return try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
@@ -248,7 +290,8 @@ private fun decodeScaled(file: File): ImageBitmap? {
         var sample = 1
         while (bounds.outWidth / (sample * 2) >= 1600) sample *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
-        BitmapFactory.decodeFile(file.absolutePath, options)?.asImageBitmap()
+        val bitmap = BitmapFactory.decodeFile(file.absolutePath, options)?.asImageBitmap()
+        bitmap?.let { CachedBitmap(it, bounds.outWidth, bounds.outHeight) }
     } catch (e: Exception) {
         null
     }

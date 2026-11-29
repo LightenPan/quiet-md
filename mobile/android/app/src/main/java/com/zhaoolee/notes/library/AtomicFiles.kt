@@ -40,7 +40,7 @@ internal object AtomicFiles {
         if (bytes.size > MAX_BYTES) throw NoteTooLargeException(file.name, bytes.size.toLong())
         val parent = file.parentFile ?: throw IOException("没有父目录：${file.path}")
         parent.mkdirs()
-        val tmp = File(parent, ".${file.name}.${UUID.randomUUID()}.tmp")
+        val tmp = File(parent, ".atomic-${UUID.randomUUID()}.tmp")
         try {
             FileOutputStream(tmp).use { out ->
                 out.write(bytes)
@@ -75,7 +75,7 @@ internal object AtomicFiles {
     fun copy(from: File, to: File) {
         val parent = to.parentFile ?: throw IOException("没有父目录：${to.path}")
         parent.mkdirs()
-        val tmp = File(parent, ".${to.name}.${UUID.randomUUID()}.tmp")
+        val tmp = File(parent, ".atomic-${UUID.randomUUID()}.tmp")
         try {
             from.inputStream().use { input ->
                 FileOutputStream(tmp).use { out ->

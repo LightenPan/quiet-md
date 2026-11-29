@@ -103,6 +103,83 @@ class MarkdownParserTest {
     }
 
     @Test
+    fun bbcode_block_becomes_code_block() {
+        val doc = parseMarkdown("intro\n[code]\nint x = 1;\nint y = 2;\n[/code]\nafter")
+        val code = doc.blocks.filterIsInstance<MdBlock.CodeBlock>().single()
+        assertFalse(code.indented)
+        assertNull(code.language)
+        assertEquals("int x = 1;\nint y = 2;", code.code)
+        val texts = doc.blocks.filterIsInstance<MdBlock.Paragraph>()
+            .joinToString("|") { inlineToString(it.inlines) }
+        assertTrue(texts.contains("intro"))
+        assertTrue(texts.contains("after"))
+    }
+
+    @Test
+    fun bbcode_line_numbers_are_stripped_when_uniform() {
+        val md = "[code]\n" +
+            "     1 #include<iostream>\n" +
+            "     2 using namespace std;\n" +
+            "     3\n" +
+            "     4 int main()\n" +
+            "     5 {\n" +
+            "     6     return 0;\n" +
+            "     7 }\n" +
+            "[/code]"
+        val code = parseMarkdown(md).blocks.single() as MdBlock.CodeBlock
+        assertEquals(
+            "#include<iostream>\nusing namespace std;\n\nint main()\n{\n    return 0;\n}",
+            code.code
+        )
+    }
+
+    @Test
+    fun bbcode_without_uniform_numbers_keeps_verbatim() {
+        val md = "[code]\nx = 1\n12 个月\ny = 2\n[/code]"
+        val code = parseMarkdown(md).blocks.single() as MdBlock.CodeBlock
+        assertEquals("x = 1\n12 个月\ny = 2", code.code)
+    }
+
+    @Test
+    fun bbcode_language_annotation() {
+        val code = parseMarkdown("[code=python]\nprint(1)\n[/code]").blocks.single() as MdBlock.CodeBlock
+        assertEquals("python", code.language)
+    }
+
+    @Test
+    fun bbcode_unclosed_consumes_rest() {
+        val code = parseMarkdown("[code]\na\nb").blocks.single() as MdBlock.CodeBlock
+        assertEquals("a\nb", code.code)
+    }
+
+    @Test
+    fun bbcode_inside_list_item() {
+        val md = "- item\n  [code]\n  int x;\n  int y;\n  [/code]\n- next"
+        val list = parseMarkdown(md).blocks.single() as MdBlock.ListBlock
+        assertTrue(list.items[0].children.any { it is MdBlock.CodeBlock })
+        assertEquals(2, list.items.size)
+    }
+
+    @Test
+    fun bbcode_copy_button_text_is_dropped() {
+        val md = "[code]\nint x;\nint y;\n[/code]\n复制代码\n\nnext para"
+        val doc = parseMarkdown(md)
+        assertTrue(doc.blocks[0] is MdBlock.CodeBlock)
+        val texts = doc.blocks.filterIsInstance<MdBlock.Paragraph>()
+            .joinToString("|") { inlineToString(it.inlines) }
+        assertFalse(texts.contains("复制代码"))
+        assertTrue(texts.contains("next para"))
+    }
+
+    @Test
+    fun bbcode_copy_text_kept_when_not_after_code() {
+        val doc = parseMarkdown("说明\n\n复制代码\n\nnext")
+        val texts = doc.blocks.filterIsInstance<MdBlock.Paragraph>()
+            .joinToString("|") { inlineToString(it.inlines) }
+        assertTrue(texts.contains("复制代码"))
+    }
+
+    @Test
     fun quote_basic() {
         val doc = parseMarkdown("> quoted")
         val q = doc.blocks.single() as MdBlock.BlockQuote

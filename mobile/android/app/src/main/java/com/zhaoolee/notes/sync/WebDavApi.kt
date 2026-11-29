@@ -71,7 +71,9 @@ object SyncLimits {
     const val SCAN_TIMEOUT_SECONDS = 120L
     const val TRANSFER_TIMEOUT_SECONDS = 300L
     const val REQUEST_TIMEOUT_SECONDS = 60L
-    const val INITIAL_REQUEST_INTERVAL_MS = 250L
+    // 坚果云对免费账号按时间窗口限制 WebDAV 请求数。首次全量同步每个文件至少
+    // 一次请求，间隔太短会在几分钟内烧掉整个窗口的配额，反而更慢。
+    const val INITIAL_REQUEST_INTERVAL_MS = 2000L
     const val INITIAL_REQUEST_BUDGET = 520
 }
 

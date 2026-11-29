@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -334,7 +335,8 @@ fun NoteListScreen(
                                     note = note,
                                     dateText = dateFormat.format(Date(note.modifiedAt)),
                                     onClick = { onNoteClick(note) },
-                                    onFavorite = { viewModel.toggleFavorite(note) }
+                                    onFavorite = { viewModel.toggleFavorite(note) },
+                                    onPinned = { viewModel.togglePinned(note) }
                                 )
                             }
                             item { Spacer(Modifier.height(24.dp)) }
@@ -546,32 +548,45 @@ private fun buildFolderTree(folders: List<String>): List<FolderNode> {
     return roots
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun NoteCard(
     note: LibraryNote,
     dateText: String,
     onClick: () -> Unit,
-    onFavorite: () -> Unit
+    onFavorite: () -> Unit,
+    onPinned: () -> Unit
 ) {
     val preview = note.body.replace('\n', ' ').trim().take(160)
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = { menuOpen = true }
+                ),
+            shape = RoundedCornerShape(12.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     if (note.pinned) {
                         Icon(
                             Icons.Default.PushPin,
                             "置顶",
                             Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(5.dp))
+                    }
+                    if (note.favorite) {
+                        Icon(
+                            Icons.Filled.Favorite,
+                            "已收藏",
+                            Modifier.size(14.dp),
                             tint = MaterialTheme.colorScheme.primary
                         )
                         Spacer(Modifier.width(5.dp))
@@ -584,60 +599,60 @@ private fun NoteCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = onFavorite, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        if (note.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                        "收藏",
-                        Modifier.size(18.dp),
-                        tint = if (note.favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                if (!note.editable) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "桌面端文档 · 只读",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (preview.isEmpty()) "空白便签" else preview,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (preview.isEmpty()) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 24.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    dateText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            if (note.folder.isNotEmpty() || !note.editable) {
-                Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (note.folder.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                note.folder,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                    if (!note.editable) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "桌面端文档 · 只读",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+        }
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false },
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            DropdownMenuItem(
+                text = { Text(if (note.pinned) "取消置顶" else "置顶") },
+                leadingIcon = { Icon(Icons.Default.PushPin, null) },
+                onClick = {
+                    menuOpen = false
+                    onPinned()
                 }
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                if (preview.isEmpty()) "空白便签" else preview,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (preview.isEmpty()) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis,
-                lineHeight = 24.sp
             )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                dateText,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            DropdownMenuItem(
+                text = { Text(if (note.favorite) "取消收藏" else "收藏") },
+                leadingIcon = {
+                    Icon(
+                        if (note.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        null
+                    )
+                },
+                onClick = {
+                    menuOpen = false
+                    onFavorite()
+                }
             )
         }
     }
