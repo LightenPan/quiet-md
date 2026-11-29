@@ -23,3 +23,5 @@
 /mobile/android/local.properties
 /mobile/android/.idea/
 *.iml
+
+/mobile/android/app/release.keystore

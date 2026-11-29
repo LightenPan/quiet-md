@@ -209,10 +209,12 @@ class NoteLibrary(root: File, metadataFile: File, clock: Clock = Clock.systemUTC
 
 - 打开便签显示标题输入框和正文 Markdown 文本编辑器。
 - 正文使用等宽或适合中文的正文样式，保留换行和缩进。
+- 预览模式的 Markdown 渲染规则见 [`android-markdown.md`](android-markdown.md)。
 - 工具栏首期只保留：返回、收藏、置顶、分享纯文本、删除。
 - 新建便签立即创建空文件并进入编辑，避免返回时没有实体。
 - 删除前确认；删除后回列表并显示“可在回收站恢复”的提示。
 - `.xml` 和 `.excalidraw` 只读打开，显示明确提示，不提供编辑框。
+- 预览模式渲染 Markdown 的行为见 [`android-markdown.md`](android-markdown.md)。
 
 ### 7.2 保存规则
 

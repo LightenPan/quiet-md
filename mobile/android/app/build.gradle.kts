@@ -16,8 +16,24 @@ android {
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    // 本机发布签名：密钥在 app/release.keystore（gitignore，不随仓库分发）。
+    // 密码可用环境变量 NOTES_STORE_PASSWORD / NOTES_KEY_PASSWORD 覆盖；默认值仅供本机构建。
+    signingConfigs {
+        create("release") {
+            val ks = file("release.keystore")
+            if (ks.exists()) {
+                storeFile = ks
+                keyAlias = "notes"
+                storePassword = System.getenv("NOTES_STORE_PASSWORD") ?: "quiet-md-notes"
+                keyPassword = System.getenv("NOTES_KEY_PASSWORD") ?: "quiet-md-notes"
+            }
+        }
+    }
     buildTypes {
         release {
+            if (file("release.keystore").exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

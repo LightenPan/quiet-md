@@ -55,6 +55,7 @@ data class EditorUiState(
 
 class NoteViewModel(application: Application) : AndroidViewModel(application) {
     private val library = NoteLibrary.forContext(application)
+    val libraryRoot: java.io.File get() = library.root
     private val _ui = MutableStateFlow(LibraryUiState(libraryPath = library.root.absolutePath))
     val ui: StateFlow<LibraryUiState> = _ui.asStateFlow()
     private val _editor = MutableStateFlow<EditorUiState?>(null)

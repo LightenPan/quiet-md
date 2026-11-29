@@ -321,7 +321,29 @@ fun NoteEditScreen(
                 SelectionContainer {
                     MarkdownPreview(
                         editor.body,
-                        Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        noteDir = editor.note?.relativePath
+                            ?.let { java.io.File(viewModel.libraryRoot, it).parentFile },
+                        libraryRoot = viewModel.libraryRoot,
+                        onOpenLink = { url ->
+                            runCatching {
+                                val uri = android.net.Uri.parse(url)
+                                if (uri.scheme != null) {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                }
+                            }
+                        },
+                        onToggleTask = { line, checked ->
+                            val current = viewModel.editor.value ?: return@MarkdownPreview
+                            val lines = current.body.split("\n").toMutableList()
+                            if (line in lines.indices) {
+                                lines[line] = lines[line].replaceFirst(
+                                    Regex("""^(\s*(?:[-*+]|\d+[.)])\s+\[)[ xX](\])"""),
+                                    "${'$'}1${if (checked) "x" else " "}${'$'}2"
+                                )
+                                viewModel.updateBody(lines.joinToString("\n"))
+                            }
+                        }
                     )
                 }
             } else {

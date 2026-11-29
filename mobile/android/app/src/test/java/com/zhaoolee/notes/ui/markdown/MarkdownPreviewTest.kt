@@ -1,9 +1,12 @@
 package com.zhaoolee.notes.ui.markdown
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+// 由旧 MarkdownPreviewTest 适配到新 AST，保留原语义覆盖：
+// 常见块解析、嵌套列表层级、闭合 # 标题。
 class MarkdownPreviewTest {
     @Test
     fun parses_common_markdown_blocks() {
@@ -20,16 +23,32 @@ class MarkdownPreviewTest {
             appendLine("---")
         }
 
-        val blocks = parseMarkdownBlocks(markdown)
+        val blocks = parseMarkdown(markdown).blocks
 
-        assertEquals(MarkdownBlock.Heading(1, "Heading"), blocks[0])
-        assertTrue(blocks[1] is MarkdownBlock.Paragraph)
-        assertEquals(MarkdownBlock.Bullet("done", true, 0), blocks[2])
-        assertEquals(MarkdownBlock.Bullet("todo", false, 0), blocks[3])
-        assertEquals(MarkdownBlock.Numbered(1, "first", 0), blocks[4])
-        assertEquals(MarkdownBlock.Quote("quote"), blocks[5])
-        assertEquals(MarkdownBlock.Code("kotlin", "println(\"hi\")"), blocks[6])
-        assertEquals(MarkdownBlock.Divider, blocks[7])
+        val heading = blocks[0] as MdBlock.Heading
+        assertEquals(1, heading.level)
+        assertEquals("Heading", inlineToString(heading.inlines))
+
+        val paragraph = blocks[1] as MdBlock.Paragraph
+        assertTrue(inlineToString(paragraph.inlines).contains("bold"))
+
+        val tasks = blocks[2] as MdBlock.ListBlock
+        assertEquals(true, tasks.items[0].checked)
+        assertEquals(false, tasks.items[1].checked)
+        assertEquals("done", inlineToString((tasks.items[0].children[0] as MdBlock.Paragraph).inlines))
+        assertEquals("todo", inlineToString((tasks.items[1].children[0] as MdBlock.Paragraph).inlines))
+
+        val numbered = blocks[3] as MdBlock.ListBlock
+        assertTrue(numbered.ordered)
+        assertEquals(1, numbered.start)
+
+        assertTrue(blocks[4] is MdBlock.BlockQuote)
+
+        val code = blocks[5] as MdBlock.CodeBlock
+        assertEquals("kotlin", code.language)
+        assertEquals("println(\"hi\")", code.code)
+
+        assertEquals(MdBlock.HorizontalRule, blocks[6])
     }
 
     @Test
@@ -37,21 +56,48 @@ class MarkdownPreviewTest {
         val markdown = """
             - parent
               - child
+
             first line
             second line
         """.trimIndent()
 
-        val blocks = parseMarkdownBlocks(markdown)
+        val blocks = parseMarkdown(markdown).blocks
 
-        assertEquals(MarkdownBlock.Bullet("parent", null, 0), blocks[0])
-        assertEquals(MarkdownBlock.Bullet("child", null, 1), blocks[1])
-        assertEquals(MarkdownBlock.Paragraph("first line\nsecond line"), blocks[2])
+        val list = blocks[0] as MdBlock.ListBlock
+        assertEquals("parent", inlineToString((list.items[0].children[0] as MdBlock.Paragraph).inlines))
+        val nested = list.items[0].children.filterIsInstance<MdBlock.ListBlock>().single()
+        assertEquals("child", inlineToString((nested.items[0].children[0] as MdBlock.Paragraph).inlines))
+
+        val paragraph = blocks[1] as MdBlock.Paragraph
+        assertEquals("first line second line", inlineToString(paragraph.inlines))
     }
 
     @Test
     fun strips_closing_hashes_from_headings() {
-        val blocks = parseMarkdownBlocks("## Title ##")
+        val blocks = parseMarkdown("## Title ##").blocks
 
-        assertEquals(MarkdownBlock.Heading(2, "Title"), blocks.single())
+        val heading = blocks.single() as MdBlock.Heading
+        assertEquals(2, heading.level)
+        assertEquals("Title", inlineToString(heading.inlines))
+    }
+
+    @Test
+    fun empty_markdown_has_no_blocks() {
+        assertTrue(parseMarkdown("").blocks.isEmpty())
+        assertTrue(parseMarkdown("   \n\n").blocks.isEmpty())
+    }
+
+    @Test
+    fun footnotes_appear_in_document_not_in_blocks() {
+        val doc = parseMarkdown("text[^a]\n\n[^a]: note text")
+        assertEquals(1, doc.footnotes.size)
+        assertEquals("note text", inlineToString(doc.footnotes[0].inlines))
+        assertEquals(1, doc.blocks.size)
+    }
+
+    @Test
+    fun unchecked_items_have_null_checked() {
+        val blocks = parseMarkdown("- plain item").blocks
+        assertNull((blocks.single() as MdBlock.ListBlock).items[0].checked)
     }
 }
